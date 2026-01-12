@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>ПРОВОДНИК 2.2 — Final Stable</title>
+    <style>
+        :root { --bg: #2c3e50; --panel: #34495e; --accent: #3498db; --danger: #e74c3c; --success: #27ae60; --wire: #f1c40f; }
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+        
+        body { background: var(--bg); color: white; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        .header { background: var(--panel); padding: 10px; text-align: center; border-bottom: 2px solid rgba(0,0,0,0.3); }
+        .main-layout { display: flex; flex: 1; overflow: hidden; }
+        
+        /* Боковая панель */
+        .sidebar { width: 240px; background: var(--panel); padding: 15px; display: flex; flex-direction: column; gap: 10px; border-right: 2px solid rgba(0,0,0,0.3); z-index: 100; }
+        .comp-item { background: #4a6fa5; padding: 12px; border-radius: 6px; cursor: grab; text-align: center; font-weight: bold; user-select: none; transition: 0.2s; }
+        .comp-item:hover { background: #5a80b5; transform: translateY(-2px); }
+
+        /* Рабочая область */
+        .workspace { flex: 1; position: relative; background: #2c3e50; overflow: hidden; cursor: default; }
+        
+        /* Вентили */
+        .gate {
+            position: absolute; width: 100px; height: 65px; background: #2980b9;
+            border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            cursor: move; z-index: 10; box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+            user-select: none; border: 2px solid transparent;
+        }
+        .gate.INPUT { background: #c0392b; }
+        .gate.INPUT.active { background: var(--success); box-shadow: 0 0 15px var(--success); }
+        .gate.OUTPUT { background: #8e44ad; }
+        .gate.selected { border-color: #f1c40f; }
+
+        .gate-label { font-size: 16px; font-weight: bold; pointer-events: none; }
+        .gate-type { font-size: 9px; opacity: 0.7; pointer-events: none; text-transform: uppercase; }
+        .gate-val { font-size: 14px; font-weight: bold; background: rgba(0,0,0,0.3); padding: 2px 10px; border-radius: 10px; pointer-events: none; margin-top: 4px; color: white; }
+
+        /* Порты */
+        .port {
+            position: absolute; width: 16px; height: 16px; border-radius: 50%; 
+            border: 2px solid white; cursor: crosshair; z-index: 20; transition: 0.2s;
+        }
+        .port.in { background: var(--accent); left: -8px; }
+        .port.out { background: var(--wire); right: -8px; }
+        .port:hover { transform: scale(1.4); background: white; }
+
+        /* Провода */
+        .wire {
+            position: absolute; height: 3px; background: var(--wire); 
+            transform-origin: 0 50%; pointer-events: none; z-index: 5;
+            box-shadow: 0 0 5px rgba(241, 196, 15, 0.5);
+        }
+        #tempWire { display: none; opacity: 0.6; }
+
+        /* Корзина */
+        .trash-bin {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            width: 220px; height: 70px; border: 2px dashed var(--danger);
+            border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: var(--danger); font-weight: bold; z-index: 1; pointer-events: none; transition: 0.3s;
+        }
+        .trash-bin.active { background: var(--danger); color: white; transform: translateX(-50%) scale(1.1); border-style: solid; }
+
+        /* Таблица */
+        .right-panel { width: 300px; background: var(--panel); padding: 15px; overflow-y: auto; border-left: 2px solid rgba(0,0,0,0.3); }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 15px; background: rgba(0,0,0,0.2); }
+        th, td { border: 1px solid #4a6fa5; padding: 8px; text-align: center; }
+        button { width: 100%; padding: 12px; background: var(--success); border: none; color: white; font-weight: bold; border-radius: 5px; cursor: pointer; }
+        button:hover { filter: brightness(1.1); }
+    </style>
+</head>
+<body>
+
+<div class="header"><h1>ПРОВОДНИК 2.2</h1></div>
+
+<div class="main-layout">
+    <div class="sidebar">
+        <div class="comp-item" draggable="true" data-type="INPUT">ВХОД (A, B...)</div>
+        <div class="comp-item" draggable="true" data-type="AND">И (AND)</div>
+        <div class="comp-item" draggable="true" data-type="OR">ИЛИ (OR)</div>
+        <div class="comp-item" draggable="true" data-type="NOT">НЕ (NOT)</div>
+        <div class="comp-item" draggable="true" data-type="OUTPUT">ВЫХОД</div>
+        <hr style="opacity: 0.2; margin: 10px 0;">
+        <button id="calcBtn">ПОСТРОИТЬ ТАБЛИЦУ</button>
+        <button id="clearBtn" style="background:var(--danger); margin-top:8px;">ОЧИСТИТЬ ПОЛЕ</button>
+    </div>
+
+    <div class="workspace" id="workspace">
+        <div id="tempWire" class="wire"></div>
+        <div class="trash-bin" id="trash">
+            <span style="font-size: 24px;">🗑️</span>
+            <span>КОРЗИНА</span>
+        </div>
+    </div>
+
+    <div class="right-panel">
+        <div style="text-align:center; font-weight:bold; color: var(--accent);">ТАБЛИЦА ИСТИННОСТИ</div>
+        <table id="truthTable">
+            <thead><tr id="tHead"></tr></thead>
+            <tbody id="tBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const state = {
+        gates: [],
+        wires: [],
+        draggingGate: null,
+        connecting: null, // { gateId, portIndex, type, startX, startY }
+        counter: 0
+    };
+
+    const ws = document.getElementById('workspace');
+    const trash = document.getElementById('trash');
+    const tempWire = document.getElementById('tempWire');
+
+    // --- СОЗДАНИЕ ---
+    document.querySelectorAll('.comp-item').forEach(item => {
+        item.ondragstart = (e) => e.dataTransfer.setData('type', item.dataset.type);
+    });
+
+    ws.ondragover = (e) => e.preventDefault();
+    ws.ondrop = (e) => {
+        const type = e.dataTransfer.getData('type');
+        if (!type) return;
+        const rect = ws.getBoundingClientRect();
+        createGate(type, e.clientX - rect.left - 50, e.clientY - rect.top - 30);
+    };
+
+    function createGate(type, x, y) {
+        const id = 'g_' + state.counter++;
+        let label = type;
+        if (type === 'INPUT') {
+            const currentInputs = state.gates.filter(g => g.type === 'INPUT').length;
+            label = String.fromCharCode(65 + currentInputs);
+        }
+
+        const gate = { id, type, x, y, val: 0, label };
+        const el = document.createElement('div');
+        el.className = `gate ${type}`;
+        el.id = id;
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.innerHTML = `<div class="gate-label">${label}</div><div class="gate-type">${type}</div><div class="gate-val">0</div>`;
+        
+        // Порты
+        const inCount = type === 'NOT' ? 1 : (type === 'INPUT' ? 0 : (type === 'OUTPUT' ? 1 : 2));
+        for(let i=0; i<inCount; i++) {
+            const p = document.createElement('div');
+            p.className = 'port in';
+            p.style.top = inCount === 1 ? '25px' : (12 + i * 28) + 'px';
+            p.onmousedown = (e) => { e.stopPropagation(); startConnect(e, id, i, 'in'); };
+            el.appendChild(p);
+        }
+
+        if (type !== 'OUTPUT') {
+            const p = document.createElement('div');
+            p.className = 'port out';
+            p.style.top = '25px';
+            p.onmousedown = (e) => { e.stopPropagation(); startConnect(e, id, 0, 'out'); };
+            el.appendChild(p);
+        }
+
+        // Перемещение
+        el.onmousedown = (e) => {
+            if (e.target.classList.contains('port')) return;
+            state.draggingGate = { id, offsetX: e.clientX - el.offsetLeft, offsetY: e.clientY - el.offsetTop };
+            el.style.zIndex = 1000;
+        };
+
+        // Клик для INPUT
+        if (type === 'INPUT') {
+            el.onclick = () => {
+                gate.val = gate.val === 0 ? 1 : 0;
+                el.classList.toggle('active', gate.val === 1);
+                el.querySelector('.gate-val').innerText = gate.val;
+                updateLogic();
+            };
+        }
+
+        ws.appendChild(el);
+        gate.el = el;
+        state.gates.push(gate);
+        updateLogic();
+    }
+
+    // --- СОЕДИНЕНИЯ ---
+    function startConnect(e, gateId, portIndex, type) {
+        const rect = ws.getBoundingClientRect();
+        state.connecting = {
+            gateId, portIndex, type,
+            startX: e.clientX - rect.left,
+            startY: e.clientY - rect.top
+        };
+        tempWire.style.display = 'block';
+    }
+
+    function updateWires() {
+        state.wires.forEach(w => {
+            const gFrom = state.gates.find(g => g.id === w.from);
+            const gTo = state.gates.find(g => g.id === w.to);
+            if (!gFrom || !gTo) return;
+
+            const x1 = gFrom.x + 100;
+            const y1 = gFrom.y + 33;
+            const x2 = gTo.x;
+            const inCount = gTo.type === 'NOT' || gTo.type === 'OUTPUT' ? 1 : 2;
+            const y2 = gTo.y + (inCount === 1 ? 33 : (20 + w.inIdx * 28));
+
+            drawWire(w.el, x1, y1, x2, y2);
+        });
+    }
+
+    function drawWire(el, x1, y1, x2, y2) {
+        const len = Math.sqrt((x2-x1)**2 + (y2-y1)**2);
+        const ang = Math.atan2(y2-y1, x2-x1) * 180 / Math.PI;
+        el.style.width = len + 'px';
+        el.style.left = x1 + 'px';
+        el.style.top = y1 + 'px';
+        el.style.transform = `rotate(${ang}deg)`;
+    }
+
+    // --- ГЛОБАЛЬНЫЕ СОБЫТИЯ ---
+    window.onmousemove = (e) => {
+        const rect = ws.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+
+        // Движение блока
+        if (state.draggingGate) {
+            const g = state.gates.find(x => x.id === state.draggingGate.id);
+            g.x = mouseX - state.draggingGate.offsetX + rect.left;
+            g.y = mouseY - state.draggingGate.offsetY + rect.top;
+            g.el.style.left = g.x + 'px';
+            g.el.style.top = g.y + 'px';
+            updateWires();
+
+            const tRect = trash.getBoundingClientRect();
+            trash.classList.toggle('active', e.clientX > tRect.left && e.clientX < tRect.right && e.clientY > tRect.top && e.clientY < tRect.bottom);
+        }
+
+        // Рисование временного провода
+        if (state.connecting) {
+            drawWire(tempWire, state.connecting.startX, state.connecting.startY, mouseX, mouseY);
+        }
+    };
+
+    window.onmouseup = (e) => {
+        const rect = ws.getBoundingClientRect();
+        
+        // Завершение соединения
+        if (state.connecting) {
+            tempWire.style.display = 'none';
+            const target = document.elementFromPoint(e.clientX, e.clientY);
+            
+            if (target && target.classList.contains('port')) {
+                const gateEl = target.parentElement;
+                const toId = gateEl.id;
+                const toType = target.classList.contains('in') ? 'in' : 'out';
+
+                if (state.connecting.type === 'out' && toType === 'in') {
+                    const portIdx = Array.from(gateEl.querySelectorAll('.port.in')).indexOf(target);
+                    addWire(state.connecting.gateId, toId, portIdx);
+                } else if (state.connecting.type === 'in' && toType === 'out') {
+                    addWire(toId, state.connecting.gateId, state.connecting.portIndex);
+                }
+            }
+            state.connecting = null;
+        }
+
+        // Удаление через корзину
+        if (state.draggingGate) {
+            const tRect = trash.getBoundingClientRect();
+            if (e.clientX > tRect.left && e.clientX < tRect.right && e.clientY > tRect.top && e.clientY < tRect.bottom) {
+                deleteGate(state.draggingGate.id);
+            }
+            const g = state.gates.find(x => x && x.id === state.draggingGate.id);
+            if (g) g.el.style.zIndex = 10;
+            state.draggingGate = null;
+            trash.classList.remove('active');
+        }
+    };
+
+    function addWire(fromId, toId, inIdx) {
+        if (fromId === toId) return;
+        // Удаляем старый провод из этого порта
+        state.wires = state.wires.filter(w => {
+            if (w.to === toId && w.inIdx === inIdx) { w.el.remove(); return false; }
+            return true;
+        });
+
+        const wireEl = document.createElement('div');
+        wireEl.className = 'wire';
+        ws.appendChild(wireEl);
+        state.wires.push({ from: fromId, to: toId, inIdx, el: wireEl });
+        updateLogic();
+        updateWires();
+    }
+
+    // --- ЛОГИКА И УДАЛЕНИЕ ---
+    function updateLogic() {
+        for (let i=0; i<10; i++) {
+            state.gates.forEach(g => {
+                if (g.type === 'INPUT') return;
+                const inputs = state.wires.filter(w => w.to === g.id);
+                const vals = inputs.map(w => state.gates.find(src => src.id === w.from).val);
+                
+                let res = 0;
+                const v1 = vals[0] || 0, v2 = vals[1] || 0;
+                if (g.type === 'AND') res = (inputs.length >= 2 && v1 && v2) ? 1 : 0;
+                else if (g.type === 'OR') res = (v1 || v2) ? 1 : 0;
+                else if (g.type === 'NOT') res = v1 ? 0 : 1;
+                else if (g.type === 'OUTPUT') res = v1;
+
+                g.val = res;
+                g.el.querySelector('.gate-val').innerText = res;
+            });
+        }
+    }
+
+    function deleteGate(id) {
+        state.wires = state.wires.filter(w => {
+            if (w.from === id || w.to === id) { w.el.remove(); return false; }
+            return true;
+        });
+        const idx = state.gates.findIndex(g => g.id === id);
+        if (idx > -1) {
+            state.gates[idx].el.remove();
+            state.gates.splice(idx, 1);
+        }
+        updateLogic();
+    }
+
+    document.getElementById('clearBtn').onclick = () => {
+        state.gates.forEach(g => g.el.remove());
+        state.wires.forEach(w => w.el.remove());
+        state.gates = []; state.wires = []; state.counter = 0;
+    };
+
+    document.getElementById('calcBtn').onclick = () => {
+        const inputs = state.gates.filter(g => g.type === 'INPUT');
+        const outputs = state.gates.filter(g => g.type === 'OUTPUT');
+        const tbody = document.getElementById('tBody'), thead = document.getElementById('tHead');
+        tbody.innerHTML = ''; thead.innerHTML = '';
+        if (!inputs.length) return alert("Добавьте Входы!");
+
+        inputs.forEach(g => thead.innerHTML += `<th>${g.label}</th>`);
+        outputs.forEach((g, i) => thead.innerHTML += `<th>OUT ${i+1}</th>`);
+
+        for(let i=0; i < Math.pow(2, inputs.length); i++) {
+            inputs.forEach((g, idx) => {
+                g.val = (i >> (inputs.length - 1 - idx)) & 1;
+                g.el.querySelector('.gate-val').innerText = g.val;
+                g.el.classList.toggle('active', g.val === 1);
+            });
+            updateLogic();
+            let row = `<tr>${inputs.map(g => `<td>${g.val}</td>`).join('')}`;
+            row += outputs.map(g => `<td style="color:var(--wire); font-weight:bold">${g.val}</td>`).join('') + '</tr>';
+            tbody.innerHTML += row;
+        }
+    };
+</script>
+</body>
+</html>
